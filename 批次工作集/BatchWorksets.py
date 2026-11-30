@@ -295,7 +295,8 @@ def process(tdoc, write):
                     lines.append("    [ERROR create workset] %s: %s" % (name, ex))
                     continue
                 existing[name] = ws
-            moved = locked = other = 0
+            moved = locked = other = failed = 0
+            errors = []
             for el in els:
                 if owned is not None and eid(el) not in owned:
                     other += 1
@@ -307,10 +308,15 @@ def process(tdoc, write):
                 try:
                     p.Set.Overloads[Int32](ws.Id.IntegerValue)
                     moved += 1
-                except Exception:
-                    locked += 1
+                except Exception as ex:
+                    failed += 1
+                    if len(errors) < 3:
+                        errors.append("%d: %s" % (eid(el), ex))
             moved_total += moved
-            lines.append("    → %s: 已移動 %d, 他人持有 %d, 無法變更(群組/唯讀) %d" % (name, moved, other, locked))
+            lines.append("    → %s: 已移動 %d, 他人持有 %d, 無法變更(群組/唯讀) %d, 失敗 %d"
+                         % (name, moved, other, locked, failed))
+            if errors:
+                lines.append("      失敗範例 (元件 ID: 原因): " + " | ".join(errors))
         fho = t.GetFailureHandlingOptions()
         fho.SetFailuresPreprocessor(SuppressWarnings())
         fho.SetClearAfterRollback(True)
@@ -385,7 +391,7 @@ if RULES:
 try:
     with open(os.path.join(os.environ.get('TEMP'), 'BatchWorksets_last_report.txt'), 'w', encoding='utf-8') as fh:
         fh.write("\n".join(report))
-except Exception:
-    pass
+except Exception as ex:
+    report.append("[WARN] 完整報告檔未寫入 %%TEMP%%\\BatchWorksets_last_report.txt: %s" % ex)
 
 OUT = report
