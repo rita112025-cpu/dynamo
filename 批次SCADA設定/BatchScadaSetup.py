@@ -266,6 +266,7 @@ def fill_category(tdoc, label, cat_name, prm, write):
     """Fill (or just count) one category. Returns (report line, changed count)."""
     counts = {"set": 0, "fix": 0, "same": 0, "keep": 0, "noparam": 0, "failed": 0}
     kept = []
+    errors = []
     bic = getattr(BuiltInCategory, cat_name, None)
     if bic is None:
         return "    %s: category not found in this Revit version" % label, 0
@@ -287,8 +288,10 @@ def fill_category(tdoc, label, cat_name, prm, write):
         if write:
             try:
                 p.Set.Overloads[String](VALUE)
-            except Exception:
+            except Exception as ex:
                 counts["failed"] += 1  # for example owned by another user
+                if len(errors) < 3:
+                    errors.append("%s: %s" % (el.Id, ex))
                 continue
         counts[action] += 1
     verb = "已填" if write else "將填"
@@ -297,6 +300,8 @@ def fill_category(tdoc, label, cat_name, prm, write):
                counts["keep"], counts["noparam"], counts["failed"]))
     if kept:
         line += "\n      保留的他值範例: " + " | ".join(kept)
+    if errors:
+        line += "\n      失敗範例 (元件 ID: 原因): " + " | ".join(errors)
     return line, counts["set"] + counts["fix"]
 
 
