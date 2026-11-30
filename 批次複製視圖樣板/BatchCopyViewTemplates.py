@@ -21,8 +21,15 @@ RUN = bool(IN[2]) if len(IN) > 2 else False
 if isinstance(names, str):
     names = [names]
 names = [str(n) for n in names]
+# Safety: only files whose name contains this text are processed ("" = no check).
+FILE_NAME_MUST_CONTAIN = "-ESC-"
 
 
+NS = "BatchVT_" + uuid.uuid4().hex  # unique namespace so re-runs don't clash
+fail_msgs = []
+
+
+# >>> shared: batch_common (edit batch_common/batch_common.py, then run batch_common/sync_shared.py)
 def norm(p):
     return os.path.normcase(os.path.abspath(p))
 
@@ -57,17 +64,6 @@ def doc_paths(d):
     return paths
 
 
-NS = "BatchVT_" + uuid.uuid4().hex  # unique namespace so re-runs don't clash
-fail_msgs = []
-
-
-class UseDestinationTypes(IDuplicateTypeNamesHandler):
-    __namespace__ = NS
-
-    def OnDuplicateTypeNamesFound(self, args):
-        return DuplicateTypeAction.UseDestinationTypes
-
-
 class SuppressWarnings(IFailuresPreprocessor):
     """Delete warnings silently; roll back on errors instead of showing a dialog."""
     __namespace__ = NS
@@ -90,6 +86,25 @@ def version_ok(info):
     return str(app.VersionNumber) in str(fmt)
 
 
+def remove_temp_local(local):
+    if not local:
+        return
+    try:
+        if os.path.exists(local):
+            os.remove(local)
+        shutil.rmtree(os.path.splitext(local)[0] + '_backup', ignore_errors=True)
+    except Exception:
+        pass
+# <<< shared: batch_common
+
+
+class UseDestinationTypes(IDuplicateTypeNamesHandler):
+    __namespace__ = NS
+
+    def OnDuplicateTypeNamesFound(self, args):
+        return DuplicateTypeAction.UseDestinationTypes
+
+
 def open_target(path, info):
     """Return (document, temp local path or None)."""
     mp = ModelPathUtils.ConvertUserVisiblePathToModelPath(path)
@@ -106,17 +121,6 @@ def open_target(path, info):
             WorksharingUtils.CreateNewLocal(mp, local_mp)
             mp = local_mp
     return app.OpenDocumentFile(mp, opts), local
-
-
-def remove_temp_local(local):
-    if not local:
-        return
-    try:
-        if os.path.exists(local):
-            os.remove(local)
-        shutil.rmtree(os.path.splitext(local)[0] + '_backup', ignore_errors=True)
-    except Exception:
-        pass
 
 
 def copy_templates(tdoc, templates):
@@ -208,6 +212,9 @@ if templates:
         # Close Dynamo's own transaction before opening other documents
         TransactionManager.Instance.ForceCloseTransaction()
     for p in targets:
+        if FILE_NAME_MUST_CONTAIN and FILE_NAME_MUST_CONTAIN.upper() not in os.path.basename(p).upper():
+            report.append("[SKIP file name has no '%s' - not a SCADA file] %s" % (FILE_NAME_MUST_CONTAIN, p))
+            continue
         if norm(p) in open_paths:
             report.append("[SKIP already open or loaded as link - unload it first] " + p)
             continue
