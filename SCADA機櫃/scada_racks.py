@@ -187,9 +187,24 @@ class RoomCache:
         entry = read_model_rooms(model_path)
         entry["mtime"] = mtime
         self.data[model_path] = entry
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump(self.data, f, ensure_ascii=False, indent=1)
+        write_json_atomically(self.path, self.data)
         return entry, True
+
+
+def write_json_atomically(path, data):
+    """Write JSON to a temp file beside path, then swap it in.
+
+    An interrupted write leaves the previous file intact instead of a truncated
+    JSON that would stop the next run; the temp file is removed on failure.
+    """
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
 
 
 def find_room(rooms, keyword):
