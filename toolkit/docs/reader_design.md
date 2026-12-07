@@ -209,6 +209,25 @@ CSV 的 `model_file` 仍只寫檔名（既有行為）。
 
 ### 8.2 需要使用者決定
 
+**決定紀錄（2026-12-07，使用者：「照建議決定」）。** 有「建議」的項目一律採建議：
+
+| 項 | 決定 | R1 是否已實作 |
+|---|---|---|
+| 1 | 第一版只做形態 A（讀目前開啟的文件） | 是（`revit_io` 不開檔；`normalize` 不涉及開檔） |
+| 2 | 測試用正式模型的複本；正式模型一律不用 | R2 手動驗收時適用 |
+| 3 | 第一版不含連結模型，只在 Watch 註記 | R2 |
+| 4 | 工作集未開啟：Watch 註記並繼續 | R2 |
+| 5 | 無建議，**仍待決定** | — |
+| 6 | 輸出到使用者輸入的資料夾，CSV 與快照 JSON 同一資料夾 | R2 |
+| 7、14 | 內建參數只用 BuiltInParameter，共用參數只用 GUID；**名稱備援刪除**，名稱只用於顯示 | 是（`normalize.requested_parameters`）。`docs/snapshot_format.md`「Reader 的責任」所寫的語系名稱備援，由本決定取代（該文件屬 M3 基準，未改） |
+| 8 | 只讀字典品類 | 是（非字典品類視為 reader 錯誤） |
+| 9 | Double／ElementId 等不支援型別 → `read_error` | 是 |
+| 10 | 只讀實例參數；僅存在於類型 → `read_error` | 是 |
+| 11 | 新建一支 `.dyn` | R2 |
+| 12 | 無建議，**仍待決定** | — |
+| 13 | 方向採建議：(i) 契約升 v3、(ii) 方案 C。屬第 11 節，需改字典、核心與契約並重新驗收 M3，**另案實作**；(iii) 出處仍待確認 | 否。R1 維持 v2 與現行字典（SoW V6）：機櫃上字典 GUID **全部**找不到 → `read_error`（UNVERIFIED，依 11.3「皆不明」），部分找到 → 缺的為 MISSING |
+| 15 | 不讀 `ElementType.Name`，只用 `FamilyName` | R2 |
+
 1. **第一版是否只做單檔（形態 A）？** 建議：是。
 2. **測試用文件**：正式模型的複本（建議）或測試專案。正式模型一律不用。
 3. **是否納入連結模型？** 建議：第一版不含，Watch 註記（不進 CSV，D2）。
@@ -244,7 +263,7 @@ CSV 的 `model_file` 仍只寫檔名（既有行為）。
 |---|---|---|---|
 | R0 | 本設計文件審核與使用者決定（第 8.2 節） | 審核通過 | — |
 | **R1.5** | **唯讀 API 探針**（D7）：只讀小節點，在**已存檔的測試專案**上實測第 0、3 節的所有 [待確認] 項：`Id.Value`／`IntegerValue`、系統族群 `FamilyName`、`IsReadOnly`、`get_Parameter(Guid)`、`IsModified`、未開啟工作集的收集行為、類型參數查找。結果寫入本文件後才寫 `revit_io`。參考 mep_tray `FittingProbeCommand`（[參考]）。 | 探針結果記錄於文件，所有 [待確認] 改為已確認或維持待確認 | 不影響任何產物 |
-| R1 | `revit_reader/normalize.py` 純 Python + 假物件測試；`build_snapshot` 通過 `validate_elements`；Reader 專用 AST 規則（第 4.2 節）與測試 | 自動測試雙環境通過；AST 規則測試通過 | 刪除套件，核心不變 |
+| R1（**2026-12-07 已實作**，見 8.2 決定紀錄；Reader AST 規則已於 R1.5 完成，`tools/reader_rules.py`） | `revit_reader/normalize.py` 純 Python + 假物件測試；`build_snapshot` 通過 `validate_elements`；Reader 專用 AST 規則（第 4.2 節）與測試 | 自動測試雙環境通過；AST 規則測試通過 | 刪除套件，核心不變 |
 | R2 | `revit_io.py` 單檔形態 A 讀取；新 .dyn（只讀）；寫出 CSV 與快照 JSON；Watch 註記工作集與連結（不進 CSV，D2）；手動驗收清單 1–8 | 手動驗收通過；雜湊與決定性測試通過 | 不使用新 .dyn；既有 .dyn 不變 |
 | R3 | model-level 註記：契約升版（快照 v3 或 model-level 區塊）與核心修改 | **另案審核**，不在本設計範圍 | 另案決定 |
 | R4 | 形態 B 批次開檔，僅在複本上測試 | 批次結果與單檔逐列一致；不寫入任何來源檔 | 不使用 B 的 .dyn |
