@@ -114,6 +114,20 @@ V3 是後來的版本：dry run 時分離開啟，不會建立本機檔，也不
 3. 不含：`save`、`SuppressWarnings`、交易處理（唯讀工具不需要）。
 4. 呼叫端必須保存**來源路徑**，並把它傳給報告輸出器；不可讀取分離開啟後的 `doc.PathName`（空字串）。
 
+### 5.5 P0 實作結果（2026-12-07）
+
+`revit_reader/revit_io.py` 已建立，只含唯讀形態 A（讀取目前開啟的文件）需要的函式：
+
+| 函式 | 來源 | 與原腳本的差異 |
+|---|---|---|
+| `id_int(element_id)`、`eid(element)` | 5.1 | 無 |
+| `level_of(document, element)` | 5.2 | 回傳 `(level, error)`：讀取例外不再被當成「沒有樓層」；`LevelId` 指向不存在的元件也回報錯誤 |
+| `document_paths(document)` | `doc_paths` | 回傳原始路徑與中心模型路徑（供 Watch 與 `source_file`），不做 `normcase`；讀中心模型路徑失敗時回報錯誤文字 |
+
+未納入（與 5.4 第 1 點不同）：`to_list`、`version_ok`、唯讀版 `open_target`。它們只在開啟其他檔案時用到，屬於 `reader_design.md` 的形態 B（第 9 節 R4）；`reader_design.md` 4.1 節與 `tools/reader_rules.py` 禁止 reader 呼叫 `OpenDocumentFile`。批次腳本間的共用函式已由 `batch_common/`（PR #11）處理。
+
+既有批次腳本沒有改用 `revit_io`（4.5 節：不回頭改）；`open_target` 簽章也未統一。
+
 ### `open_target` 簽章差異
 
 Fill、VT 的 `open_target(path, info)` 與 Param、WS 的 `open_target(path, info, write)` 簽章不同。
