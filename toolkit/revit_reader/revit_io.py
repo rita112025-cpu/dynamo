@@ -14,12 +14,23 @@ Not here on purpose: open_target, version_ok and to_list. They open other files 
 form B, reader_design.md section 9, stage R4) and OpenDocumentFile is forbidden for the
 reader (reader_design.md section 4.1).
 
+Stage R2 adds the reading itself (form A: the document open in Revit):
+  current_document, is_modified, count_elements, read_elements, model_facts.
+read_elements returns plain RAW records (the contract in revit_reader/normalize.py); it
+does not import normalize (the reader rules allow no toolkit import here), so the caller
+passes in the function that says which parameters to read.
+
 Must stay compatible with Python 3.9 (Dynamo 3.3 CPython3).
 """
 import clr
 
 clr.AddReference('RevitAPI')
-from Autodesk.Revit.DB import BuiltInParameter, ElementId, ModelPathUtils  # noqa: E402
+clr.AddReference('RevitServices')
+from Autodesk.Revit.DB import (BuiltInCategory, BuiltInParameter, ElementId,  # noqa: E402
+                               FilteredElementCollector, FilteredWorksetCollector, ModelPathUtils,
+                               RevitLinkInstance, StorageType)
+from RevitServices.Persistence import DocumentManager  # noqa: E402
+from System import Guid  # noqa: E402
 
 
 def id_int(element_id):
@@ -84,3 +95,147 @@ def document_paths(document):
         except Exception as ex:
             result["central_error"] = "%s: %s" % (type(ex).__name__, ex)
     return result
+
+
+def _error_text(ex):
+    return "%s: %s" % (type(ex).__name__, ex)
+
+
+def current_document():
+    """The document open in Revit (form A). None when Dynamo has no document."""
+    return DocumentManager.Instance.CurrentDBDocument
+
+
+def is_modified(document):
+    """doc.IsModified as a Python bool (reader_design.md 4.1 item 4)."""
+    return bool(document.IsModified)
+
+
+def _instances(document, category_key):
+    """Instances (never types, decision D1) of one dictionary category, as a list."""
+    bic = getattr(BuiltInCategory, category_key)
+    return list(FilteredElementCollector(document).OfCategory(bic).WhereElementIsNotElementType())
+
+
+def count_elements(document, category_keys):
+    """{category key: number of instances}; used before and after reading to prove nothing changed."""
+    return dict((key, len(_instances(document, key))) for key in category_keys)
+
+
+def storage_name(storage):
+    """StorageType -> "String" / "Integer" / "Double" / "ElementId" / "Other".
+
+    Compared with the enum members, never with str(): str(StorageType) gives a number in
+    Dynamo CPython3 (docs/reader_probe.md E4d). StorageType.None is a keyword in Python and
+    is reported as "Other", like any type the reader does not support.
+    """
+    for name, member in (("String", StorageType.String), ("Integer", StorageType.Integer),
+                         ("Double", StorageType.Double), ("ElementId", StorageType.ElementId)):
+        if storage == member:
+            return name
+    return "Other"
+
+
+def _lookup(target, kind, key):
+    """Decision #7/#14: built-in parameters by BuiltInParameter, shared parameters by GUID only."""
+    if kind == "bip":
+        return target.get_Parameter(getattr(BuiltInParameter, key))
+    if kind == "guid":
+        return target.get_Parameter(Guid(key))
+    raise ValueError("unknown parameter lookup kind %r" % (kind,))  # checked by the caller first
+
+
+def read_parameter(element, type_element, kind, key):
+    """One PARAM record (normalize.PARAM_KEYS). Never raises for model data: errors go to "error".
+
+    yes_no is always False: every dictionary parameter is TEXT (config/parameter_dictionary.json),
+    and the Yes/No test needs SpecTypeId, which is not on the reader allowlist. An Integer value
+    is therefore reported as its number.
+    """
+    if kind not in ("bip", "guid"):
+        raise ValueError("unknown parameter lookup kind %r" % (kind,))  # a reader bug, not model data
+    record = {"found": False, "on_type": False, "storage": "None", "value": None,
+              "yes_no": False, "read_only": False, "error": None}
+    try:
+        parameter = _lookup(element, kind, key)
+        if parameter is None:
+            if type_element is not None:
+                record["on_type"] = _lookup(type_element, kind, key) is not None
+            return record
+        record["found"] = True
+        storage = storage_name(parameter.StorageType)
+        record["storage"] = storage
+        record["read_only"] = bool(parameter.IsReadOnly)
+        if storage == "String":
+            value = parameter.AsString()
+            record["value"] = None if value is None else str(value)
+        elif storage == "Integer":
+            record["value"] = int(parameter.AsInteger())
+    except Exception as ex:
+        record["error"] = _error_text(ex)
+    return record
+
+
+def read_element(document, element, category_key, requested_for):
+    """One RAW record (normalize.RAW_KEYS) for one instance.
+
+    requested_for(category_key, family_name) -> [(name, "bip"|"guid", key), ...]
+    (normalize.requested_parameters bound to the dictionary).
+    The element id must be readable; without it the snapshot cannot name the element, so that
+    failure is raised and stops the whole run (reader_design.md 7.1: batch-level error).
+    """
+    record = {"element_id": eid(element), "category": category_key, "family_name": None,
+              "error": None, "parameters": {}}
+    try:
+        type_element = document.GetElement(element.GetTypeId())
+        family = type_element.FamilyName if type_element is not None else None
+    except Exception as ex:
+        record["error"] = _error_text(ex)
+        return record
+    record["family_name"] = None if family is None else str(family)
+    for name, kind, key in requested_for(category_key, record["family_name"]):
+        record["parameters"][name] = read_parameter(element, type_element, kind, key)
+    return record
+
+
+def read_elements(document, category_keys, requested_for):
+    """Read every instance of the given dictionary categories.
+
+    Returns (raws, counts): RAW records in collector order, and {category key: instances read}.
+    Only the categories asked for are collected (decision #8).
+    """
+    raws = []
+    counts = {}
+    for key in category_keys:
+        elements = _instances(document, key)
+        counts[key] = len(elements)
+        for element in elements:
+            raws.append(read_element(document, element, key, requested_for))
+    return raws, counts
+
+
+def model_facts(document):
+    """Model-level facts shown in the Watch only, never written to CSV or JSON (D2, decisions #3, #4).
+
+    title, is_workshared, closed_worksets (names of worksets that are not open), workset_error,
+    links (names of RevitLinkInstance elements; their content is NOT read), link_error.
+    """
+    facts = {"title": "", "is_workshared": False, "closed_worksets": [], "workset_error": "",
+             "links": [], "link_error": ""}
+    try:
+        facts["title"] = document.Title or ""
+    except Exception as ex:
+        facts["title"] = "(not readable: %s)" % _error_text(ex)
+    facts["is_workshared"] = bool(document.IsWorkshared)
+    if facts["is_workshared"]:
+        try:
+            facts["closed_worksets"] = sorted(str(w.Name) for w in FilteredWorksetCollector(document)
+                                              if not w.IsOpen)
+        except Exception as ex:
+            facts["workset_error"] = _error_text(ex)
+    try:
+        facts["links"] = sorted(str(link.Name) for link in
+                                FilteredElementCollector(document).OfClass(RevitLinkInstance))
+    except Exception as ex:
+        facts["link_error"] = _error_text(ex)
+    return facts

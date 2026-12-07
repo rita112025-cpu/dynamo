@@ -1,68 +1,23 @@
 """revit_reader/revit_io.py: reader AST rules, Python 3.9 syntax, and behaviour with FAKE Revit
 objects. Behaviour in real Revit is not covered here (manual step, docs/reader_design.md 7.2)."""
 import ast
-import importlib.util
 import os
 import sys
-import types
 import unittest
 from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import fake_revit as fr  # noqa: E402
+from fake_revit import BuiltInParameter, ElementId, FakeId, FakeIdOldApi, load_revit_io  # noqa: E402
+from mep_toolkit.dictionary import load_dictionary  # noqa: E402
 from reader_rules import reader_forbidden_uses  # noqa: E402
+from revit_reader import normalize  # noqa: E402
 
 SOURCE = os.path.join(ROOT, "revit_reader", "revit_io.py")
-
-
-class FakeId:
-    def __init__(self, value):
-        self.Value = value
-        self.IntegerValue = value
-
-    def __eq__(self, other):
-        return isinstance(other, FakeId) and other.Value == self.Value
-
-    def __hash__(self):
-        return hash(self.Value)
-
-
-class FakeIdOldApi:
-    """Revit before 2024: no Value, only IntegerValue."""
-    def __init__(self, value):
-        self.IntegerValue = value
-
-
-class ElementId:
-    InvalidElementId = FakeId(-1)
-
-
-class BuiltInParameter:
-    SCHEDULE_LEVEL_PARAM = "SCHEDULE_LEVEL_PARAM"
-
-
-class ModelPathUtils:
-    @staticmethod
-    def ConvertModelPathToUserVisiblePath(model_path):
-        if model_path == "broken":
-            raise RuntimeError("bad model path")
-        return model_path
-
-
-def load_revit_io():
-    """Import revit_io with fake clr / Autodesk modules; sys.modules is restored afterwards."""
-    clr = types.ModuleType("clr")
-    clr.AddReference = lambda name: None
-    db = types.ModuleType("Autodesk.Revit.DB")
-    db.BuiltInParameter, db.ElementId, db.ModelPathUtils = BuiltInParameter, ElementId, ModelPathUtils
-    fakes = {"clr": clr, "Autodesk": types.ModuleType("Autodesk"),
-             "Autodesk.Revit": types.ModuleType("Autodesk.Revit"), "Autodesk.Revit.DB": db}
-    with mock.patch.dict(sys.modules, fakes):
-        spec = importlib.util.spec_from_file_location("revit_io_under_test", SOURCE)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-    return module
-
+DICT = load_dictionary(os.path.join(ROOT, "config", "parameter_dictionary.json"))
 
 rio = load_revit_io()
 
@@ -124,7 +79,12 @@ class SourceRulesTest(unittest.TestCase):
     def test_does_not_contain_batch_only_helpers(self):
         tree = ast.parse(self.source)
         names = {n.name for n in tree.body if isinstance(n, ast.FunctionDef)}
-        self.assertEqual(names, {"id_int", "eid", "level_of", "document_paths"})
+        self.assertEqual(names, {"id_int", "eid", "level_of", "document_paths", "_error_text",
+                                 "current_document", "is_modified", "_instances", "count_elements",
+                                 "storage_name", "_lookup", "read_parameter", "read_element",
+                                 "read_elements", "model_facts"})
+        for batch_only in ("open_target", "version_ok", "to_list"):
+            self.assertNotIn(batch_only, names)
 
     def test_package_import_does_not_import_revit_io(self):
         sys.path.insert(0, ROOT)
@@ -210,6 +170,164 @@ class DocumentPathsTest(unittest.TestCase):
         doc = Doc(path="C:\\l\\B.rvt", workshared=True, central="broken")
         self.assertEqual(rio.document_paths(doc),
                          {"path": "C:\\l\\B.rvt", "central": "", "central_error": "RuntimeError: bad model path"})
+
+
+# ---- stage R2: reading ---------------------------------------------------------------------
+S = fr.StorageType
+SERVICE = "RBS_CTC_SERVICE_TYPE"
+COMMENTS = "ALL_MODEL_INSTANCE_COMMENTS"
+SHARED = [(sp.name, sp.guid) for sp in DICT.shared.parameters]
+RACK_FAMILY = "SCADA_機櫃_PDU-01"
+
+
+def requested_for(category, family):
+    return normalize.requested_parameters(category, family, DICT)
+
+
+class StorageNameTest(unittest.TestCase):
+    def test_enum_members_are_compared_not_text(self):
+        self.assertEqual([rio.storage_name(x) for x in (S.String, S.Integer, S.Double, S.ElementId)],
+                         ["String", "Integer", "Double", "ElementId"])
+        self.assertEqual(rio.storage_name(S.NoneType), "Other")
+        self.assertEqual(rio.storage_name("3"), "Other")  # a str() of the enum is never accepted
+
+
+class ReadParameterTest(unittest.TestCase):
+    def read(self, instance_params, type_params=None, kind="bip", key=SERVICE):
+        el = fr.Element(1, params=instance_params)
+        typ = fr.ElementType(2, "電管", params=type_params) if type_params is not None else None
+        return rio.read_parameter(el, typ, kind, key)
+
+    def test_string_found(self):
+        self.assertEqual(self.read({SERVICE: fr.Param("SCADA")}),
+                         {"found": True, "on_type": False, "storage": "String", "value": "SCADA",
+                          "yes_no": False, "read_only": False, "error": None})
+
+    def test_empty_string_is_none_value(self):
+        self.assertIsNone(self.read({SERVICE: fr.Param(None)})["value"])
+
+    def test_read_only_and_integer(self):
+        rec = self.read({SERVICE: fr.Param(7, S.Integer, read_only=True)})
+        self.assertEqual((rec["storage"], rec["value"], rec["read_only"]), ("Integer", 7, True))
+
+    def test_double_is_reported_with_no_value(self):
+        rec = self.read({SERVICE: fr.Param(1.5, S.Double)})
+        self.assertEqual((rec["found"], rec["storage"], rec["value"]), (True, "Double", None))
+
+    def test_absent_on_instance_and_type(self):
+        rec = self.read({}, type_params={})
+        self.assertEqual((rec["found"], rec["on_type"]), (False, False))
+
+    def test_absent_on_instance_but_on_type(self):
+        rec = self.read({}, type_params={SERVICE: fr.Param("SCADA")})
+        self.assertEqual((rec["found"], rec["on_type"], rec["value"]), (False, True, None))
+
+    def test_no_type_element(self):
+        self.assertEqual(self.read({})["on_type"], False)
+
+    def test_shared_parameter_by_guid_only(self):
+        name, guid = SHARED[0]
+        rec = self.read({guid: fr.Param("PDU-01")}, kind="guid", key=guid)
+        self.assertEqual(rec["value"], "PDU-01")
+        self.assertFalse(self.read({name: fr.Param("x")}, kind="guid", key=guid)["found"])  # never by name
+
+    def test_read_failure_is_recorded_not_raised(self):
+        rec = self.read({SERVICE: fr.Param(error=RuntimeError("boom"))})
+        self.assertEqual(rec["error"], "RuntimeError: boom")
+
+    def test_unknown_kind_is_a_reader_bug(self):
+        with self.assertRaises(ValueError):
+            self.read({}, kind="name")
+
+
+class ReadElementsTest(unittest.TestCase):
+    def doc(self, **kw):
+        conduit_type = fr.ElementType(100, "電管")
+        rack_type = fr.ElementType(200, RACK_FAMILY)
+        broken_type = fr.ElementType(300, None, family_error=RuntimeError("type gone"))
+        instances = {
+            "OST_Conduit": [fr.Element(1, 100, {SERVICE: fr.Param("SCADA")})],
+            "OST_ElectricalEquipment": [
+                fr.Element(2, 200, dict([(COMMENTS, fr.Param("SCADA"))] +
+                                        [(g, fr.Param("X")) for _, g in SHARED])),
+                fr.Element(3, 300, {COMMENTS: fr.Param("SCADA")}),
+                fr.Element(4, None, {}),
+            ],
+        }
+        types_ = {"OST_Conduit": [conduit_type], "OST_ElectricalEquipment": [rack_type, broken_type]}
+        return fr.Doc(instances=instances, types_=types_, **kw)
+
+    def test_reads_instances_only_with_raw_contract(self):
+        doc = self.doc()
+        raws, counts = rio.read_elements(doc, ["OST_Conduit", "OST_ElectricalEquipment", "OST_CableTray"],
+                                         requested_for)
+        self.assertEqual([r["element_id"] for r in raws], [1, 2, 3, 4])  # no type element (D1)
+        self.assertEqual(counts, {"OST_Conduit": 1, "OST_ElectricalEquipment": 3, "OST_CableTray": 0})
+        for r in raws:
+            self.assertEqual(set(r), set(normalize.RAW_KEYS))
+            for prm in r["parameters"].values():
+                self.assertEqual(set(prm), set(normalize.PARAM_KEYS))
+        self.assertEqual(raws[0]["family_name"], "電管")
+        self.assertEqual(list(raws[0]["parameters"]), ["服務類型"])
+        self.assertEqual(len(raws[1]["parameters"]), 1 + 16)  # rack: comments + 16 shared by GUID
+        self.assertEqual(doc.forbidden_calls, [])
+
+    def test_type_read_failure_is_an_element_error_only(self):
+        raws, _ = rio.read_elements(self.doc(), ["OST_ElectricalEquipment"], requested_for)
+        self.assertEqual(raws[1]["error"], "RuntimeError: type gone")
+        self.assertEqual(raws[1]["parameters"], {})
+        self.assertIsNone(raws[0]["error"])
+
+    def test_no_type_means_no_family(self):
+        raws, _ = rio.read_elements(self.doc(), ["OST_ElectricalEquipment"], requested_for)
+        self.assertIsNone(raws[2]["family_name"])
+        self.assertFalse(raws[2]["parameters"]["備註"]["found"])
+
+    def test_raws_build_a_valid_snapshot(self):
+        doc = self.doc()
+        raws, _ = rio.read_elements(doc, [r.key for r in DICT.categories], requested_for)
+        snap = normalize.build_snapshot(doc.PathName, raws, DICT)
+        self.assertEqual(len(snap["elements"]), 4)
+
+    def test_count_elements_counts_instances(self):
+        self.assertEqual(rio.count_elements(self.doc(), ["OST_ElectricalEquipment"]),
+                         {"OST_ElectricalEquipment": 3})
+
+    def test_unknown_element_id_stops_the_run(self):
+        class NoId(fr.Element):
+            def __getattribute__(self, name):
+                if name == "Id":
+                    raise RuntimeError("no id")
+                return object.__getattribute__(self, name)
+        doc = fr.Doc(instances={"OST_Conduit": []})
+        doc.instances["OST_Conduit"].append(NoId(1))
+        with self.assertRaises(RuntimeError):
+            rio.read_elements(doc, ["OST_Conduit"], requested_for)
+
+
+class DocumentStateTest(unittest.TestCase):
+    def test_current_document_and_is_modified(self):
+        doc = fr.Doc(modified=(1,))
+        module = load_revit_io(doc)
+        self.assertIs(module.current_document(), doc)
+        self.assertIs(module.is_modified(doc), True)
+
+    def test_model_facts_not_workshared(self):
+        doc = fr.Doc(links=[fr.Link("建築結構_1.rvt : 1 : 位置 <未共用>")])
+        self.assertEqual(rio.model_facts(doc), {
+            "title": "TEST-ESC-model", "is_workshared": False, "closed_worksets": [],
+            "workset_error": "", "links": ["建築結構_1.rvt : 1 : 位置 <未共用>"], "link_error": ""})
+
+    def test_model_facts_closed_worksets(self):
+        doc = fr.Doc(workshared=True, worksets=[fr.Workset("B", False), fr.Workset("A"), fr.Workset("C", False)])
+        facts = rio.model_facts(doc)
+        self.assertEqual(facts["closed_worksets"], ["B", "C"])
+        self.assertTrue(facts["is_workshared"])
+
+    def test_model_facts_errors_are_reported(self):
+        doc = fr.Doc(workshared=True, workset_error=RuntimeError("no table"))
+        facts = rio.model_facts(doc)
+        self.assertEqual(facts["workset_error"], "RuntimeError: no table")
 
 
 if __name__ == "__main__":
