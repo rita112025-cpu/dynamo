@@ -495,17 +495,17 @@ def plan_space(tdoc, pairs):
 
 
 def apply_plan(tdoc, plan):
-    """Write the planned values in one transaction. Returns the number of failed writes."""
+    """Write the planned values in one transaction. Returns one "id: reason" text per failed write."""
     del fail_msgs[:]
     t = Transaction(tdoc, "Batch parameter tools: " + MODE)
     t.Start()
-    failed = 0
+    failed = []
     try:
         for el, p, new in plan:
             try:
                 p.Set.Overloads[String](new)
-            except Exception:
-                failed += 1  # for example owned by another user
+            except Exception as ex:
+                failed.append("%d: %s" % (eid(el), ex))  # for example owned by another user
         fho = t.GetFailureHandlingOptions()
         fho.SetFailuresPreprocessor(SuppressWarnings())
         fho.SetClearAfterRollback(True)
@@ -529,7 +529,9 @@ def process(tdoc, write):
         lines, plan = plan_space(tdoc, SPACE_PAIRS)
     if write and plan:
         failed = apply_plan(tdoc, plan)
-        lines.append("    已寫入 %d, 失敗 %d" % (len(plan) - failed, failed))
+        lines.append("    已寫入 %d, 失敗 %d" % (len(plan) - len(failed), len(failed)))
+        if failed:
+            lines.append("      失敗範例 (元件 ID: 原因): " + " | ".join(failed[:3]))
         return lines, len(plan) - failed
     return lines, 0
 
@@ -617,7 +619,7 @@ if MODE:
 try:
     with open(os.path.join(os.environ.get('TEMP'), 'BatchParamTools_last_report.txt'), 'w', encoding='utf-8') as fh:
         fh.write("\n".join(report))
-except Exception:
-    pass
+except Exception as ex:
+    report.append("[WARN] 完整報告檔未寫入 %%TEMP%%\\BatchParamTools_last_report.txt: %s" % ex)
 
 OUT = report

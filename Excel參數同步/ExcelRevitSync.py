@@ -480,6 +480,7 @@ def run_import():
             if len(samples) < 40:
                 samples.append("    [%d] %s: '%s' -> '%s'" % (eid(el), name, param_text(p), text))
 
+    errors = []
     if RUN and plan:
         TransactionManager.Instance.EnsureInTransaction(doc)
         for el, p, new in plan:
@@ -488,8 +489,10 @@ def run_import():
                     counts["set"] += 1
                 else:
                     counts["bad"] += 1
-            except Exception:
+            except Exception as ex:
                 counts["failed"] += 1
+                if len(errors) < 3:
+                    errors.append("%d: %s" % (eid(el), ex))
         TransactionManager.Instance.TransactionTaskDone()
     else:
         counts["set"] = len(plan)
@@ -500,6 +503,8 @@ def run_import():
     report.append("  %s %d, 相同 %d, 空白略過 %d, 值無法解析 %d, 無此參數 %d, 唯讀 %d, 不支援型別 %d, 失敗 %d"
                   % (verb, counts["set"], counts["same"], counts["blank"], counts["bad"],
                      counts["noparam"], counts["readonly"], counts["unsupported"], counts["failed"]))
+    if errors:
+        report.append("  失敗範例 (元件 ID: 原因): " + " | ".join(errors))
     if samples:
         report.append("  變更範例 (最多 40 筆):")
         report += samples
@@ -527,7 +532,7 @@ else:
 try:
     with open(os.path.join(os.environ.get('TEMP'), 'ExcelSync_last_report.txt'), 'w', encoding='utf-8') as fh:
         fh.write("\n".join(report))
-except Exception:
-    pass
+except Exception as ex:
+    report.append("[WARN] 完整報告檔未寫入 %%TEMP%%\\ExcelSync_last_report.txt: %s" % ex)
 
 OUT = report
