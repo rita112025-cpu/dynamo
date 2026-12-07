@@ -3,7 +3,8 @@
 核心是純 Python 套件 `mep_toolkit`，不連接 Revit、不讀寫 RVT。
 
 - `revit_reader/normalize.py`：純 Python。把 reader 讀到的原始資料轉成 Snapshot v2（R1），套用 `docs/reader_design.md` 8.2 的決定（內建參數只用 BuiltInParameter、共用參數只用 GUID、不支援型別與僅存在於類型的參數 → `read_error`、字典 GUID 全找不到的機櫃 → `read_error`）。測試：`tests/test_normalize.py`，經 `check_completeness` 端到端驗證。
-- `revit_reader/revit_io.py`：唯讀的 Revit 輔助函式（`id_int`、`eid`、`level_of`、`document_paths`），是工具箱中**唯一**匯入 Revit API 的檔案，須通過 `tools/reader_rules.py`。只有假物件測試（`tests/test_revit_io.py`），**尚未在 Revit 實機執行**，也還沒有任何 `.dyn` 使用它。開啟其他檔案的函式（`open_target`、`version_ok`、`to_list`）不放這裡，見 `docs/M0_analysis.md` 5.5 節。
+- `revit_reader/revit_io.py`：唯讀的 Revit 輔助函式，是工具箱中**唯一**匯入 Revit API 的檔案，須通過 `tools/reader_rules.py`。P0：`id_int`、`eid`、`level_of`、`document_paths`；R2 加入讀取：`current_document`、`is_modified`、`count_elements`、`read_elements`（回傳 `normalize` 的 RAW 記錄）、`model_facts`（工作集與連結，只顯示於 Watch）。開啟其他檔案的函式（`open_target`、`version_ok`、`to_list`）不放這裡，見 `docs/M0_analysis.md` 5.5 節。
+- `tools/make_reader_dyn.py`（R2）：產生 `out/完整度檢查_讀取_<時間戳>.dyn`。讀取目前開啟且已存檔的文件，在使用者指定的既有資料夾寫出 `snapshot_<時間>.json` 與兩份完整度 CSV（不覆寫）。測試只用假 Revit 物件（`tests/test_revit_io.py`、`tests/test_reader_dyn.py`）；**尚未在 Revit 實機執行**，手動驗收步驟見 `docs/reader_acceptance_R2.md`。既有 `tools/make_dyn.py` 與其 `.dyn` 不變。
 
 - `mep_toolkit/findings.py`：`Finding` 與 `Status`（PASS / FAIL / UNVERIFIED），以及 `CheckScope`（檢查範圍）。FAIL 與 UNVERIFIED 必須有原因。
 - `mep_toolkit/csv_report.py`：輸出兩種 CSV（UTF-8 BOM，Excel 可直接開）。兩份報告以 `write_reports_atomic` 作為一個單位寫入：先完整驗證並寫暫存檔，替換前把舊檔移到備份名，任一步失敗就還原，兩份都是舊的或都是新的。
@@ -44,6 +45,7 @@
 ## 尚未驗證
 
 - 套件能否在 Dynamo 的 Python 節點中 import。
+- R2 讀取 `.dyn` 在 Revit 2025／Dynamo 3.3.2 的實際執行（`docs/reader_acceptance_R2.md` 清單 1–8 均未執行）。
 - `ElementId.Value` / `IntegerValue` 的版本說明憑記憶寫成，未查 Autodesk 文件。
 - 未用 Excel 實際開啟過這些 CSV。
 - 多模型彙總報告尚未設計（範圍檔目前每個模型一份）。
