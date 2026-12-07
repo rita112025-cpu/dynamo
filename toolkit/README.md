@@ -2,6 +2,7 @@
 
 核心是純 Python 套件 `mep_toolkit`，不連接 Revit、不讀寫 RVT。
 
+- `revit_reader/normalize.py`：純 Python。把 reader 讀到的原始資料轉成 Snapshot v2（R1），套用 `docs/reader_design.md` 8.2 的決定（內建參數只用 BuiltInParameter、共用參數只用 GUID、不支援型別與僅存在於類型的參數 → `read_error`、字典 GUID 全找不到的機櫃 → `read_error`）。測試：`tests/test_normalize.py`，經 `check_completeness` 端到端驗證。
 - `revit_reader/revit_io.py`：唯讀的 Revit 輔助函式（`id_int`、`eid`、`level_of`、`document_paths`），是工具箱中**唯一**匯入 Revit API 的檔案，須通過 `tools/reader_rules.py`。只有假物件測試（`tests/test_revit_io.py`），**尚未在 Revit 實機執行**，也還沒有任何 `.dyn` 使用它。開啟其他檔案的函式（`open_target`、`version_ok`、`to_list`）不放這裡，見 `docs/M0_analysis.md` 5.5 節。
 
 - `mep_toolkit/findings.py`：`Finding` 與 `Status`（PASS / FAIL / UNVERIFIED），以及 `CheckScope`（檢查範圍）。FAIL 與 UNVERIFIED 必須有原因。
