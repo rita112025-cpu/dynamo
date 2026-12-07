@@ -1,6 +1,8 @@
 # Revit MEP 唯讀檢查工具箱（M3）
 
-目前只有純 Python 套件 `mep_toolkit`，不連接 Revit、不讀寫 RVT。
+核心是純 Python 套件 `mep_toolkit`，不連接 Revit、不讀寫 RVT。
+
+- `revit_reader/revit_io.py`：唯讀的 Revit 輔助函式（`id_int`、`eid`、`level_of`、`document_paths`），是工具箱中**唯一**匯入 Revit API 的檔案，須通過 `tools/reader_rules.py`。只有假物件測試（`tests/test_revit_io.py`），**尚未在 Revit 實機執行**，也還沒有任何 `.dyn` 使用它。開啟其他檔案的函式（`open_target`、`version_ok`、`to_list`）不放這裡，見 `docs/M0_analysis.md` 5.5 節。
 
 - `mep_toolkit/findings.py`：`Finding` 與 `Status`（PASS / FAIL / UNVERIFIED），以及 `CheckScope`（檢查範圍）。FAIL 與 UNVERIFIED 必須有原因。
 - `mep_toolkit/csv_report.py`：輸出兩種 CSV（UTF-8 BOM，Excel 可直接開）。兩份報告以 `write_reports_atomic` 作為一個單位寫入：先完整驗證並寫暫存檔，替換前把舊檔移到備份名，任一步失敗就還原，兩份都是舊的或都是新的。
