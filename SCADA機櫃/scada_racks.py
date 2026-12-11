@@ -268,12 +268,21 @@ def family_name(row):
     return "SCADA_機櫃_" + code
 
 
-def family_defaults(rows, data_columns, equipment_row):
-    """Family parameter values for one equipment deliverable: its exact CSV data.
-
-    `rows` is unused and kept only so existing callers keep their signature.
-    """
-    return rack_values(equipment_row, "獨立設備族群（載入專案後定位）", data_columns)
+def family_defaults(rows, data_columns, equipment_row=None):
+    """Use exact data for equipment deliverables, or common data for reusable templates."""
+    if equipment_row is not None:
+        return rack_values(equipment_row, "獨立設備族群（載入專案後定位）", data_columns)
+    defaults = {}
+    for column in data_columns:
+        values = {r[column] or "" for r in rows}
+        defaults[PARAM_PREFIX + column] = (next(iter(values)) if len(values) == 1
+                                           else "待填（依設備配置）")
+    # Even a type currently used once must not duplicate an equipment identity.
+    for column in (CODE_COLUMN, "期別", "站點", "建物", "房間", "附錄D項次", "附錄F項次"):
+        if column in data_columns:
+            defaults[PARAM_PREFIX + column] = "待填（依設備配置）"
+    defaults[PLACEMENT_PARAM] = "手動放置（位置待確認）"
+    return defaults
 
 
 def add_family_parameters(manager, definitions, family_name):
@@ -287,7 +296,7 @@ def add_family_parameters(manager, definitions, family_name):
     return parameters
 
 
-def build_family(name, w, dep, h, type_rows, family_dir, data_columns, definitions, equipment_row):
+def build_family(name, w, dep, h, type_rows, family_dir, data_columns, definitions, equipment_row=None):
     """Create a box family (base centre at origin) with one type per rack type, saved as .rfa."""
     fdoc = app.NewFamilyDocument(family_template_path())
 
@@ -314,10 +323,11 @@ def build_family(name, w, dep, h, type_rows, family_dir, data_columns, definitio
 
     try:
         parameters = run_transaction(fdoc, "SCADA rack family", create)
-        for param_name, value in family_defaults([equipment_row], data_columns, equipment_row).items():
-            actual = fdoc.FamilyManager.CurrentType.AsString(parameters[param_name]) or ""
-            if actual != value:
-                raise Exception(name + " 族群提交後資料不一致 " + param_name)
+        if equipment_row is not None:
+            for param_name, value in family_defaults([equipment_row], data_columns, equipment_row).items():
+                actual = fdoc.FamilyManager.CurrentType.AsString(parameters[param_name]) or ""
+                if actual != value:
+                    raise Exception(name + " 族群提交後資料不一致 " + param_name)
         opts = SaveAsOptions()
         opts.OverwriteExistingFile = True
         opts.MaximumBackups = 1
@@ -342,7 +352,6 @@ def build_families(rows, family_dir, data_columns, definitions):
     families = {}
     try:
         for name, r in equipment.items():
-            # equipment_row is required: family_defaults reads only this row, never a shared template.
             types = {r["機櫃類型"]: [r]}
             families[name] = build_family(name, num(r["寬mm"]) * MM, num(r["深mm"]) * MM,
                                           num(r["高mm"]) * MM, types, family_dir, data_columns, definitions,
