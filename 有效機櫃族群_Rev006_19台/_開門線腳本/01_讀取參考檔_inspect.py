@@ -19,8 +19,8 @@ from Autodesk.Revit.DB import (
 from RevitServices.Persistence import DocumentManager
 
 FT2MM = 304.8
-REF = r"D:\族群_汐東縣\Rita\族群們\SCADA_機櫃_GEN-RJ45-PP-01.rfa"
-DIR = r"D:\族群_汐東縣\SCADA_主題導覽\12 SoW_V6_規範追溯\有效機櫃族群_Rev006_19台"
+REF = r"D:\族群_汐東線\Rita\族群們\SCADA_機櫃_GEN-RJ45-PP-01.rfa"
+DIR = r"D:\族群_汐東線\SCADA_主題導覽\12 SoW_V6_規範追溯\有效機櫃族群_Rev006_19台"
 TARGETS = [
     os.path.join(DIR, "SB10_RTU機櫃_600x1000x2100.rfa"),
     os.path.join(DIR, "PDU_獨立機櫃_600x800x2100.rfa"),
