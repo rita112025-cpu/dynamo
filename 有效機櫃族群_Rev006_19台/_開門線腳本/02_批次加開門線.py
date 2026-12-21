@@ -31,7 +31,7 @@ from Autodesk.Revit.DB import (
 )
 from RevitServices.Persistence import DocumentManager
 
-DIR = r"D:\族群_汐東縣\SCADA_主題導覽\12 SoW_V6_規範追溯\有效機櫃族群_Rev006_19台"
+DIR = r"D:\族群_汐東線\SCADA_主題導覽\12 SoW_V6_規範追溯\有效機櫃族群_Rev006_19台"
 DOOR_SUBCAT = "開門線"
 HAND = 1  # +1 = right-hand doors (hinge on viewer's right), -1 = left-hand
 ONLY = []  # file names to process; empty = every main .rfa in DIR
