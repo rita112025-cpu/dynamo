@@ -253,6 +253,11 @@ def same_number_text(a, b):
     return fa is not None and fb is not None and ta == tb and abs(fa - fb) < 1e-9
 
 
+def sheet_text(s):
+    """The text as it comes back from the sheet: XML has no CR and no control characters."""
+    return _XML_BAD.sub("", s or "").replace("\r\n", "\n").replace("\r", "\n")
+
+
 def parse_yes_no(text):
     low = text.strip().lower()
     if low in YES:
@@ -301,11 +306,19 @@ def param_text(p):
     return None
 
 
-def evaluate(p, text):
-    """-> (action, new value); action is 'same', 'set', 'bad' or 'unsupported'."""
+def evaluate(p, raw):
+    """raw = cell text, not stripped -> (action, new value);
+    action is 'same', 'set', 'bad' or 'unsupported'."""
     st = p.StorageType
+    text = raw.strip()
     if st == StorageType.String:
-        return ("same" if (p.AsString() or "") == text else "set"), text
+        cur = p.AsString() or ""
+        # An unedited cell must never change the model, so compare before stripping
+        if sheet_text(cur) == sheet_text(raw) or cur == text:
+            return "same", text
+        if "\r\n" in cur:
+            text = sheet_text(text).replace("\n", "\r\n")  # keep the line endings Revit uses
+        return "set", text
     if st == StorageType.Integer:
         if is_yesno(p):
             v = parse_yes_no(text)
@@ -314,11 +327,11 @@ def evaluate(p, text):
         else:
             try:
                 f = float(text)
-            except ValueError:
+                v = int(f)
+            except (ValueError, OverflowError):  # not a number, nan, inf
                 return "bad", None
-            if f != int(f):
+            if f != v:
                 return "bad", None
-            v = int(f)
         cur = p.AsInteger() if p.HasValue else None
         return ("same" if cur == v else "set"), v
     if st == StorageType.Double:
@@ -444,8 +457,11 @@ def run_import():
               "noparam": 0, "readonly": 0, "unsupported": 0, "failed": 0}
     plan, samples = [], []
 
+    def raw_cell(row, i):
+        return row[i] if 0 <= i < len(row) else ""
+
     def cell(row, i):
-        return row[i].strip() if 0 <= i < len(row) else ""
+        return raw_cell(row, i).strip()
 
     for row in rows[1:]:
         uid, eid_text = cell(row, col_uid), cell(row, col_id)
@@ -472,7 +488,7 @@ def run_import():
             if p.IsReadOnly:
                 counts["readonly"] += 1
                 continue
-            action, new = evaluate(p, text)
+            action, new = evaluate(p, raw_cell(row, i))
             if action in ("same", "bad", "unsupported"):
                 counts[action] += 1
                 continue
