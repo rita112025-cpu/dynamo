@@ -13,7 +13,8 @@
 # mode "compose" spec = [target parameter, template, optional "overwrite"]
 #     ["設備編號", "{樓層}-{備註}-{#:3}"]
 #     {參數名} = value of that parameter, also {類別} {族群} {類型} {樓層}
-#     {#:3}    = serial number, 3 digits; it restarts from 1 for every different text around it
+#     {#:3}    = serial number, 3 digits; it restarts from 1 for every different text around it;
+#                elements of all categories share one count, so a code is never used twice
 #     Existing codes are never changed: empty targets are filled and numbering continues after
 #     the highest existing number. "overwrite" renumbers everything. An element whose {參數名}
 #     source is empty is skipped. Serial order: level, then X, then Y.
@@ -298,11 +299,12 @@ def cat_label(tdoc, bic, name):
 
 
 def collect_groups(tdoc):
-    groups = []
+    groups, seen = [], []
     for name in CAT_NAMES or DEFAULT_CATEGORIES:
         bic = getattr(BuiltInCategory, name, None) or getattr(BuiltInCategory, "OST_" + name, None)
-        if bic is None:
+        if bic is None or bic in seen:  # unknown, or listed twice
             continue
+        seen.append(bic)
         els = list(FilteredElementCollector(tdoc).OfCategory(bic).WhereElementIsNotElementType())
         groups.append((cat_label(tdoc, bic, name), els))
     return groups
@@ -349,12 +351,14 @@ def run_check(tdoc, rules):
 # ---- mode: compose ----
 def plan_compose(tdoc, target, tpl, overwrite):
     left_parts, right_parts, width = parse_template(tpl)
-    lines, plan = [], []
+    lines, plan, counters = [], [], []
+    # Serial numbers are assigned after all categories are read, so categories never share a code
+    items, targets = [], {}
     for label, els in collect_groups(tdoc):
         if not els:
             continue
         c = {"set": 0, "same": 0, "keep": 0, "nosrc": 0, "noparam": 0}
-        items, targets = [], {}
+        counters.append((label, c))
         for el in els:
             p = el.LookupParameter(target)
             if p is None or p.IsReadOnly or p.StorageType != StorageType.String:
@@ -393,17 +397,18 @@ def plan_compose(tdoc, target, tpl, overwrite):
                 continue
             idx = len(items)
             items.append((idx, sort_key(tdoc, el), left, right, cur))
-            targets[idx] = (el, p, cur)
-        if width is not None:
-            new_values = assign_serials(items, width, overwrite)
-            for idx, new in new_values.items():
-                el, p, cur = targets[idx]
-                if cur == new:
-                    c["same"] += 1
-                else:
-                    plan.append((el, p, new))
-                    c["set"] += 1
-            c["keep"] += len(items) - len(new_values)
+            targets[idx] = (el, p, cur, c)
+    new_values = assign_serials(items, width, overwrite) if width is not None else {}
+    for idx, (el, p, cur, c) in targets.items():
+        new = new_values.get(idx)
+        if new is None:
+            c["keep"] += 1
+        elif cur == new:
+            c["same"] += 1
+        else:
+            plan.append((el, p, new))
+            c["set"] += 1
+    for label, c in counters:
         lines.append("    %s [%s]: 填入 %d, 已是目標值 %d, 保留既有值 %d, 來源參數為空略過 %d, 無此參數或唯讀 %d"
                      % (label, target, c["set"], c["same"], c["keep"], c["nosrc"], c["noparam"]))
     return lines, plan
